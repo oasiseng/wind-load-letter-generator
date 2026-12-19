@@ -391,6 +391,31 @@
     background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 50' preserveAspectRatio='none'><path d='M0,25 Q200,5 400,25 T800,25' stroke='%237fa8c5' stroke-width='1.2' fill='none' opacity='0.6'/><path d='M0,30 Q200,12 400,30 T800,30' stroke='%237fa8c5' stroke-width='1.2' fill='none' opacity='0.45'/><path d='M0,35 Q200,18 400,35 T800,35' stroke='%23a8c5db' stroke-width='1' fill='none' opacity='0.4'/></svg>") no-repeat center / 100% 100%;
   }
 
+  /* v1.1: shown when the product check does not pass (see checkProduct) */
+  .not-verified{
+    border:2px solid #c0392b;
+    background:#fdf1ef;
+    color:#8e2a1f;
+    border-radius:6px;
+    padding:0.45rem 0.8rem;
+    margin:0.6rem 0;
+    font-size:10.5pt;
+  }
+  .bad{color:#c0392b;}
+  .tbl-note{font-size:8.5pt;color:#444;margin:-0.4rem 0 0.6rem;}
+  .watermark{
+    position:absolute;inset:0;
+    display:flex;align-items:center;justify-content:center;
+    pointer-events:none;z-index:5;
+  }
+  .watermark span{
+    transform:rotate(-32deg);
+    font-size:46pt;font-weight:800;letter-spacing:0.1em;white-space:nowrap;
+    color:rgba(192,57,43,0.16);
+    border:6px solid rgba(192,57,43,0.16);
+    padding:0.4rem 1.6rem;border-radius:10px;
+  }
+
   .empty-state{
     text-align:center;
     padding:4rem 2rem;
@@ -451,7 +476,7 @@
 <!-- ============= FORM PANEL ============= -->
 <aside class="form-panel">
   <h1>Wind Load Letter Generator</h1>
-  <p class="subtitle">ASCE 7-22 · Components &amp; Cladding · v1.0</p>
+  <p class="subtitle">ASCE 7-22 · Components &amp; Cladding · v1.1</p>
 
   <div class="live-result" id="liveResult">
     Fill in V, h, exposure, area &amp; theta to see live pressures.
@@ -562,8 +587,8 @@
       <label>Enclosure</label>
       <select id="f_encl">
         <option value="enclosed" selected>Enclosed (GCpi=±0.18)</option>
+        <option value="partially_open">Partially open (±0.18)</option>
         <option value="partially_enclosed">Partially enclosed (±0.55)</option>
-        <option value="open">Open (0.00)</option>
       </select>
     </div>
     <div class="field">
@@ -655,13 +680,42 @@
 // ASCE 7-22 wind math — Components & Cladding, Chapter 30 Part 1
 // Reference check: V=160 mph, Exp C, h=30 ft, θ=4.76°, A=50 sf
 //   → Z4: +52.92 / -57.84,  Z5: +52.92 / -66.52  (strength level, psf)
+//
+// v1.1 — changes to the calculation and to what the letter states:
+//  1. The Kz height floor is 15 ft in every exposure (Table 26.10-1, Note 1). v1.0 held
+//     Exposure B at 30 ft, taking the gust-effect-factor constant of Table 26.11-1 as a
+//     floor for Kz; the "0.70 below 30 ft" footnote of Table 26.10-1 applies to
+//     Chapter 28 only. v1.0 pressures were about 20% high at h = 15 ft in Exposure B.
+//     Check: V=115, Exp B, h=15 ft, θ=5°, A=20 sf → Kh=0.5729, qh=19.40 psf,
+//       Z4 +17.02 / -18.50, Z5 +17.02 / -22.16 (strength); ASD +10.21 / -11.10 / -13.30
+//  2. Sec. 30.2.2: net pressure not less than 16 psf either way, at strength level,
+//     before the 0.6 ASD factor. v1.0 had no minimum.
+//     Check: same building at V=90 → raw +10.42 / -11.33 / -13.57, all reported as 16.00
+//       (9.60 at ASD).
+//  3. h > 60 ft is refused. This tool is Part 1 only (Fig. 30.3-1); v1.0 went on using
+//     Fig. 30.3-1 above 60 ft, which understates Zone 5 (Part 2, Fig. 30.4-1, governs).
+//  4. Roof slope must be entered: a blank was read as 0°, which takes the 10% wall
+//     reduction. "Open" enclosure (GCpi 0) removed: Fig. 30.3-1 does not cover open
+//     buildings. "Partially open" (±0.18) added.
+//  5. Headline pressures are rounded UP in magnitude to 0.1 psf (from the 0.01 psf table
+//     value). v1.0 rounded to the nearest whole psf, which could print less than the
+//     calculated pressure (12.28 printed as 12).
+//  6. Each product's rated DP is compared with the required pressures. The approval
+//     statements print only when every listed product meets them; otherwise every page
+//     is marked NOT VERIFIED. v1.0 printed the approval statements unconditionally.
+//     The starting product has no rating, so a new letter is NOT VERIFIED until one is entered.
+//  7. Reset restores the selects and the product list (v1.0 blanked the selects, render()
+//     threw, and the previous letter stayed on screen).
 // ===================================================================
 const EXPOSURE={
-  B:{alpha:7.5, zg:3280, zmin:30},
-  C:{alpha:9.8, zg:2460, zmin:15},
-  D:{alpha:11.5,zg:1935, zmin:15}
+  B:{alpha:7.5, zg:3280},
+  C:{alpha:9.8, zg:2460},
+  D:{alpha:11.5,zg:1935}
 };
-const GCPI={enclosed:0.18, partially_enclosed:0.55, open:0.0};
+const KZ_MIN_Z=15;            // ft — Table 26.10-1 Note 1 formula floor, every exposure
+const MIN_NET_PRESSURE=16;    // psf — Sec. 30.2.2, strength level
+const MAX_H_PART1=60;         // ft — Chapter 30 Part 1 (Fig. 30.3-1)
+const GCPI={enclosed:0.18, partially_open:0.18, partially_enclosed:0.55};   // Table 26.13-1
 
 // ===================================================================
 // System-type phrase builder
@@ -700,10 +754,17 @@ function sysNounPhrase(customOverride){
   return oxfordJoin(nouns);
 }
 
+function zEffective(z, exp){
+  return Math.min(Math.max(z, KZ_MIN_Z), EXPOSURE[exp].zg);
+}
 function Kz(z, exp){
   const c=EXPOSURE[exp];
-  const zEff=Math.max(z, c.zmin);
-  return 2.41*Math.pow(zEff/c.zg, 2/c.alpha);
+  return 2.41*Math.pow(zEffective(z, exp)/c.zg, 2/c.alpha);
+}
+// Sec. 30.2.2: not less than 16 psf acting in either direction (strength level)
+function applyMinimum(p){
+  if(Math.abs(p)>=MIN_NET_PRESSURE) return {p, governed:false};
+  return {p:MIN_NET_PRESSURE*(p<0?-1:1), governed:true};
 }
 function interpGCp(area, v10, v500){
   if(area<=10) return v10;
@@ -726,15 +787,23 @@ function computeWind(inp){
     let gcp_pos   = interpGCp(area,  1.0,  0.7) * red;
     let gcp_negZ4 = interpGCp(area, -1.1, -0.8) * red;
     let gcp_negZ5 = interpGCp(area, -1.4, -0.8) * red;
+    // Eq. 30.3-1, then the Sec. 30.2.2 minimum. raw_* come straight from the equation;
+    // p_* are the design values (minimum applied) and are what the letter reports.
+    const raw_pos   = qh * inp.Kd * (gcp_pos    + Gi);
+    const raw_negZ4 = qh * inp.Kd * (gcp_negZ4  - Gi);
+    const raw_negZ5 = qh * inp.Kd * (gcp_negZ5  - Gi);
+    const mP=applyMinimum(raw_pos), m4=applyMinimum(raw_negZ4), m5=applyMinimum(raw_negZ5);
     return {
       gcp_pos, gcp_negZ4, gcp_negZ5,
-      p_pos    : qh * inp.Kd * (gcp_pos    + Gi),
-      p_negZ4  : qh * inp.Kd * (gcp_negZ4  - Gi),
-      p_negZ5  : qh * inp.Kd * (gcp_negZ5  - Gi)
+      raw_pos, raw_negZ4, raw_negZ5,
+      p_pos    : mP.p,
+      p_negZ4  : m4.p,
+      p_negZ5  : m5.p,
+      min_pos:mP.governed, min_negZ4:m4.governed, min_negZ5:m5.governed
     };
   }
   return {
-    Kh, qh, Gi, red,
+    Kh, qh, Gi, red, zEff:zEffective(inp.h, inp.exp),
     at:area=>zonePressures(area),
     primary:zonePressures(inp.A),
     table:[10,20,50,100,200,500].map(A=>({A, ...zonePressures(A)}))
@@ -744,9 +813,12 @@ function computeWind(inp){
 // ===================================================================
 // PRODUCTS state
 // ===================================================================
-let products=[
-  {system:'Window System', mfr:'[Manufacturer]', model:'[Product Model]', fl:'[FL Approval No.]', dp:'+45/-55 psf', loadBasis:'ASD'}
-];
+// v1.1: the starting product carries no rating (v1.0 started with a placeholder "+45/-55 psf").
+// A design pressure has to be entered before the product check can pass.
+function defaultProducts(){
+  return [{system:'Window System', mfr:'[Manufacturer]', model:'[Product Model]', fl:'[FL Approval No.]', dp:'', loadBasis:'ASD'}];
+}
+let products=defaultProducts();
 let img1Data=null, img2Data=null;
 // Default captions used when the user leaves the caption field blank
 const DEFAULT_CAPTION_1 = 'Overview of Storefront Opening being replaced. Source: Google Maps';
@@ -838,6 +910,32 @@ function dpEquivalents(dpStr, basis){
 }
 
 // ===================================================================
+// Product check (v1.1): rated DP against the required pressures, on the letter's
+// reporting basis. reqPos / reqNeg are the pressures as printed in the letter.
+// A DP is checked only when the field holds exactly two numbers (+pos / -neg);
+// anything else is reported as NOT CHECKED, never as a pass.
+// ===================================================================
+function checkProduct(p, reportBasis, reqPos, reqNeg){
+  const nums = String(p.dp||'').match(/[+-]?\d+(?:\.\d+)?/g);
+  const eq = (nums && nums.length===2) ? dpEquivalents(p.dp, p.loadBasis||'ASD') : null;
+  if(!eq) return {status:'unread'};
+  const rated = (reportBasis==='ASD') ? eq.asd : eq.lrfd;
+  const meets = rated.pos + 1e-9 >= Math.abs(reqPos) && Math.abs(rated.neg) + 1e-9 >= Math.abs(reqNeg);
+  return {status: meets ? 'meets' : 'fails', rated};
+}
+
+// Returns a message when the inputs are outside what this tool calculates, else ''.
+function inputProblem(d){
+  if(!d.V||!d.h||!d.A) return 'Fill V, h, and effective wind area to render the letter.';
+  if(d.V<0||d.h<0||d.A<0) return 'V, h, and effective wind area must be positive.';
+  if(!Number.isFinite(d.theta)||d.theta<0||d.theta>90) return 'Enter the roof slope θ, 0 to 90 degrees. It decides whether the 10% wall reduction of Fig. 30.3-1 applies, so it cannot be left blank.';
+  if(d.h>MAX_H_PART1) return 'Mean roof height over 60 ft is outside this tool, which uses ASCE 7-22 Chapter 30 Part 1 (Fig. 30.3-1) only. Buildings over 60 ft use Chapter 30 Part 2 (Sec. 30.4, Fig. 30.4-1).';
+  if(!EXPOSURE[d.exp]) return 'Select an exposure category.';
+  if(!(d.encl in GCPI)) return 'Select an enclosure classification.';
+  return '';
+}
+
+// ===================================================================
 // Image uploads
 // ===================================================================
 function setupImageInput(inputId, previewId, store){
@@ -872,7 +970,7 @@ function readForm(){
     risk: v('f_risk'),
     exp: v('f_exp'),
     h: parseFloat(v('f_h'))||0,
-    theta: parseFloat(v('f_theta'))||0,
+    theta: v('f_theta').trim()==='' ? NaN : parseFloat(v('f_theta')),
     A: parseFloat(v('f_A'))||0,
     Kzt: parseFloat(v('f_Kzt'))||1,
     Ke: parseFloat(v('f_Ke'))||1,
@@ -906,7 +1004,9 @@ function fmtDateOrdinal(iso){
   return `${month} ${ord(d.getDate())}, ${d.getFullYear()}`;
 }
 function pstr(x){return (x>=0?'+':'') + x.toFixed(2);}
-function pround(x){return Math.round(x);}
+// Headline rounding: UP in magnitude to 0.1 psf, taken from the value at 0.01 psf (the precision of the
+// tables), so the printed requirement is never below the tabulated pressure. 12.28 -> 12.3; 11.10 -> 11.1.
+function pUp(x){const m=Math.ceil(Math.round(Math.abs(x)*100)/10-1e-9)/10; return x<0?-m:m;}
 
 // ===================================================================
 // Footer (reused on every page)
@@ -934,14 +1034,15 @@ function footerHtml(d){
 // ===================================================================
 // Live result strip
 // ===================================================================
-function updateLive(d, res){
+function updateLive(d, res, checkText){
   const p=res.primary;
   const f = d.basis==='ASD' ? 0.6 : 1.0;
   const b = d.basis==='ASD' ? 'ASD' : 'LRFD';
-  const z4 = `Z4: +${(p.p_pos*f).toFixed(1)} / ${(p.p_negZ4*f).toFixed(1)}`;
-  const z5 = `Z5: +${(p.p_pos*f).toFixed(1)} / ${(p.p_negZ5*f).toFixed(1)}`;
+  const z4 = `Z4: +${pUp(p.p_pos*f).toFixed(1)} / ${pUp(p.p_negZ4*f).toFixed(1)}`;
+  const z5 = `Z5: +${pUp(p.p_pos*f).toFixed(1)} / ${pUp(p.p_negZ5*f).toFixed(1)}`;
+  const minNote = (p.min_pos||p.min_negZ4||p.min_negZ5) ? '  ·  16 psf minimum governs' : '';
   document.getElementById('liveResult').innerHTML=
-    `<strong>Kh</strong>=${res.Kh.toFixed(3)}  <strong>qh</strong>=${res.qh.toFixed(2)} psf  ·  ${z4} psf (${b})  ·  ${z5} psf (${b})`;
+    `<strong>Kh</strong>=${res.Kh.toFixed(3)}  <strong>qh</strong>=${res.qh.toFixed(2)} psf  ·  ${z4} psf (${b})  ·  ${z5} psf (${b})${minNote}<br><strong>Product check:</strong> ${checkText}`;
 }
 
 // ===================================================================
@@ -950,12 +1051,14 @@ function updateLive(d, res){
 function render(){
   const d=readForm();
   const inp={V:d.V, exp:d.exp, h:d.h, theta:d.theta, A:d.A, Kzt:d.Kzt, Ke:d.Ke, Kd:d.Kd, encl:d.encl};
-  if(!inp.V||!inp.h||!inp.A){
-    document.getElementById('letter').innerHTML='<div class="empty-state">Fill V, h, and effective wind area to render the letter.</div>';
+  const problem=inputProblem(d);
+  if(problem){
+    // No letter and no live pressures for inputs this tool does not calculate
+    document.getElementById('letter').innerHTML='<div class="empty-state">'+esc(problem)+'</div>';
+    document.getElementById('liveResult').innerHTML=esc(problem);
     return;
   }
   const res=computeWind(inp);
-  updateLive(d, res);
 
   // Reporting basis: ASCE 7-22 computes ultimate (strength) pressures.
   // ASCE 7-22 §2.4.1: W_ASD = 0.6 × W_strength
@@ -965,18 +1068,33 @@ function render(){
   const basisShort   = reportBasis;                   // 'ASD' or 'LRFD'
 
   const p=res.primary;
-  const pPos  = pround(p.p_pos    * reportFactor);
-  const pNeg4 = pround(p.p_negZ4  * reportFactor);
-  const pNeg5 = pround(p.p_negZ5  * reportFactor);
+  // Design pressures (Sec. 30.2.2 minimum applied) on the reporting basis
+  const rPos  = p.p_pos    * reportFactor;
+  const rNeg4 = p.p_negZ4  * reportFactor;
+  const rNeg5 = p.p_negZ5  * reportFactor;
 
   // pick which zone is reported as the headline DP
-  let dpPos, dpNeg, zoneLabel;
-  if(d.zone==='4'){ dpPos=pPos; dpNeg=pNeg4; zoneLabel='Zone 4'; }
-  else if(d.zone==='5'){ dpPos=pPos; dpNeg=pNeg5; zoneLabel='Zone 5'; }
-  else { dpPos=pPos; dpNeg=Math.min(pNeg4,pNeg5); zoneLabel='Worst of Zones 4 & 5'; }
+  let reqPos, reqNeg, zoneLabel, minNeg;   // minNeg: the reported negative value is the Sec. 30.2.2 minimum
+  if(d.zone==='4'){ reqPos=rPos; reqNeg=rNeg4; zoneLabel='Zone 4'; minNeg=p.min_negZ4; }
+  else if(d.zone==='5'){ reqPos=rPos; reqNeg=rNeg5; zoneLabel='Zone 5'; minNeg=p.min_negZ5; }
+  else { reqPos=rPos; reqNeg=Math.min(rNeg4,rNeg5); zoneLabel='Worst of Zones 4 & 5'; minNeg=(rNeg5<=rNeg4)?p.min_negZ5:p.min_negZ4; }
+  // Headline values: rounded UP in magnitude to 0.1 psf. The product check uses these printed values.
+  const dpPos=pUp(reqPos), dpNeg=pUp(reqNeg);
+  const reqStr=fmtDp(dpPos, dpNeg);
+
+  // Product check: the approval statements below print only when every listed product meets
+  const checks=products.map(pr=>checkProduct(pr, reportBasis, dpPos, dpNeg));
+  const verified = checks.length>0 && checks.every(c=>c.status==='meets');
+  const notVerifiedReason = checks.length===0
+    ? 'No product is listed.'
+    : checks.some(c=>c.status==='fails')
+      ? 'One or more listed products are rated below the required site-specific design pressures (see Product Information).'
+      : 'The rated design pressure of one or more listed products could not be read (see Product Information).';
+  updateLive(d, res, verified ? 'MEETS ('+reqStr+' required)' : '<span class="bad">NOT VERIFIED</span> — '+esc(notVerifiedReason));
+  const WM = verified ? '' : '<div class="watermark"><span>NOT VERIFIED</span></div>';
 
   const dateStr=fmtDateOrdinal(d.date);
-  const F=footerHtml(d);
+  const F=footerHtml(d)+WM;
 
   // System-type phrase variants used throughout the letter
   const sysNoun = sysNounPhrase(d.sysCustom);  // e.g. "window" or "entrance door and storefront/sidelite"
@@ -1010,9 +1128,13 @@ function render(){
   // -----------------------------
   // PAGE 2: Aerial + Product info
   // -----------------------------
-  const productsHtml = products.map(p=>{
+  const productsHtml = products.map((p,i)=>{
     const mfrBasis = p.loadBasis || 'ASD';
-    const eq = dpEquivalents(p.dp, mfrBasis);
+    const chk = checks[i];
+    const checkText = chk.status==='meets' ? `<strong>MEETS</strong> required ${reqStr}`
+      : chk.status==='fails' ? `<strong class="bad">DOES NOT MEET</strong> required ${reqStr}`
+      : `<strong class="bad">NOT CHECKED</strong> against required ${reqStr}: enter the design pressure as "+pos/-neg psf"`;
+    const eq = chk.status==='unread' ? null : dpEquivalents(p.dp, mfrBasis);   // an unreadable DP is shown as typed, never as numbers
     let dpLines;
     if(!eq){
       // Couldn't parse a numeric DP — fall back to showing the raw string the user typed
@@ -1028,14 +1150,14 @@ function render(){
       const factor     = (reportBasis==='ASD') ? '× 0.6' : '÷ 0.6';
       dpLines =
         `- Approved Design Pressure (${mfrBasis}, as listed): ${fmtDp(listedVals.pos, listedVals.neg)}<br>`+
-        `- ${reportBasis} equivalent (${factor}): <strong>${fmtDp(convVals.pos, convVals.neg)}</strong> &nbsp;<em style="font-size:9pt;">— used for comparison</em>`;
+        `- ${reportBasis} equivalent (${factor}): <strong>${fmtDp(convVals.pos, convVals.neg)}</strong>`;
     }
     return `
     <p><strong>${esc(p.system||'System')}:</strong><br>
     - Manufacturer: ${esc(p.mfr)}<br>
     - Product: ${esc(p.model)}<br>
     - Florida Product Approval No.: ${esc(p.fl)}<br>
-    ${dpLines}</p>`;
+    ${dpLines} — ${checkText}</p>`;
   }).join('');
 
   const page2=`
@@ -1054,8 +1176,22 @@ function render(){
   // -----------------------------
   // PAGE 3: Wind Design Parameters + Pressures
   // -----------------------------
-  const z4Row = `<tr><td>Zone 4 — A=${d.A} sf</td><td>${pstr(p.gcp_pos)}</td><td>${pstr(p.gcp_negZ4)}</td><td>+${(p.p_pos*reportFactor).toFixed(2)}</td><td>${(p.p_negZ4*reportFactor).toFixed(2)}</td></tr>`;
-  const z5Row = `<tr><td>Zone 5 — A=${d.A} sf</td><td>${pstr(p.gcp_pos)}</td><td>${pstr(p.gcp_negZ5)}</td><td>+${(p.p_pos*reportFactor).toFixed(2)}</td><td>${(p.p_negZ5*reportFactor).toFixed(2)}</td></tr>`;
+  const star = g => g ? '*' : '';   // marks a value set by the Sec. 30.2.2 minimum
+  const minFoot = `<p class="tbl-note">* 16 psf minimum net pressure, ASCE 7-22 Sec. 30.2.2 (${(MIN_NET_PRESSURE*reportFactor).toFixed(2)} psf on the ${basisShort} basis).</p>`;
+  const z4Row = `<tr><td>Zone 4 — A=${d.A} sf</td><td>${pstr(p.gcp_pos)}</td><td>${pstr(p.gcp_negZ4)}</td><td>+${(p.p_pos*reportFactor).toFixed(2)}${star(p.min_pos)}</td><td>${(p.p_negZ4*reportFactor).toFixed(2)}${star(p.min_negZ4)}</td></tr>`;
+  const z5Row = `<tr><td>Zone 5 — A=${d.A} sf</td><td>${pstr(p.gcp_pos)}</td><td>${pstr(p.gcp_negZ5)}</td><td>+${(p.p_pos*reportFactor).toFixed(2)}${star(p.min_pos)}</td><td>${(p.p_negZ5*reportFactor).toFixed(2)}${star(p.min_negZ5)}</td></tr>`;
+  const anyMinP3 = p.min_pos||p.min_negZ4||p.min_negZ5;
+
+  // The three statements that a product meets the required pressures (pages 3, 4, 5) depend on the product check
+  const stmtP3 = verified
+    ? `<p>The submitted product approval documentation indicates that the proposed ${esc(sysAsm)} are rated for pressures that meet or exceed the required site-specific design pressures, provided that the systems are installed in strict accordance with the applicable Florida Product Approval drawings, limitations, anchorage requirements, glazing requirements, and manufacturer installation instructions.</p>`
+    : `<div class="not-verified"><strong>NOT VERIFIED.</strong> ${esc(notVerifiedReason)} This draft makes no statement that the proposed ${esc(sysAsm)} meet the required design pressures.</div>`;
+  const stmtP4 = verified
+    ? `<p>Based on the submitted product approvals and wind pressure evaluation, the proposed ${esc(sysSing)} is acceptable for use at the above-referenced project, subject to the following conditions:</p>`
+    : `<div class="not-verified"><strong>NO APPROVAL IS STATED.</strong> ${esc(notVerifiedReason)} The conditions below would apply to an approval and are shown for reference only.</div>`;
+  const stmtP5 = verified
+    ? `<p>These documents provide verification that the submitted ${esc(sysPlur)}, when installed in strict accordance with the applicable product approval documents and manufacturer requirements, comply with the required wind pressure criteria for this project.</p>`
+    : `<div class="not-verified"><strong>NOT VERIFIED.</strong> These documents do not show that the submitted ${esc(sysPlur)} meet the required wind pressure criteria for this project.</div>`;
 
   const basisNoteP3 = reportBasis==='ASD'
     ? `All wind pressures reported in this letter are presented in <strong>ASD (allowable stress design)</strong> basis. ASCE 7-22 produces ultimate (strength-level) wind pressures; per ASCE 7-22 §2.4.1, these have been multiplied by 0.6 to obtain ASD-level pressures suitable for direct comparison against manufacturer Florida Product Approval design pressures, which are typically listed in ASD.`
@@ -1082,14 +1218,15 @@ function render(){
         <thead><tr><th>Zone</th><th>GC<sub>p</sub> pos</th><th>GC<sub>p</sub> neg</th><th>P<sub>max</sub> (psf, ${basisShort})</th><th>P<sub>min</sub> (psf, ${basisShort})</th></tr></thead>
         <tbody>${z4Row}${z5Row}</tbody>
       </table>
+      ${anyMinP3 ? minFoot : ''}
       <h3>Required Design Pressures</h3>
       <p>Based on the site-specific wind analysis, the required design pressures (reported in <strong>${basisShort}</strong> basis) for the proposed ${esc(sysSing)} are:</p>
       <div class="pressure-summary">
-        <div class="row headline"><span>Positive Design Pressure (${zoneLabel}, ${basisShort}):</span><span>+${dpPos} psf</span></div>
-        <div class="row headline"><span>Negative Design Pressure (${zoneLabel}, ${basisShort}):</span><span>${dpNeg} psf</span></div>
+        <div class="row headline"><span>Positive Design Pressure (${zoneLabel}, ${basisShort}):</span><span>+${dpPos.toFixed(1)} psf${star(p.min_pos)}</span></div>
+        <div class="row headline"><span>Negative Design Pressure (${zoneLabel}, ${basisShort}):</span><span>${dpNeg.toFixed(1)} psf${star(minNeg)}</span></div>
       </div>
       <p>${basisNoteP3}</p>
-      <p>The submitted product approval documentation indicates that the proposed ${esc(sysAsm)} are rated for pressures that meet or exceed the required site-specific design pressures, provided that the systems are installed in strict accordance with the applicable Florida Product Approval drawings, limitations, anchorage requirements, glazing requirements, and manufacturer installation instructions.</p>
+      ${stmtP3}
       ${F}
     </div>
   `;
@@ -1100,7 +1237,7 @@ function render(){
   const page4=`
     <div class="letter-page">
       <h3>Engineering Approval Summary</h3>
-      <p>Based on the submitted product approvals and wind pressure evaluation, the proposed ${esc(sysSing)} is acceptable for use at the above-referenced project, subject to the following conditions:</p>
+      ${stmtP4}
       <ol>
         <li>The installed ${esc(sysSing)} shall match the approved product configuration, dimensions, glazing, framing, anchorage, and limitations shown in the applicable Florida Product Approval documents.</li>
         <li>Installation shall be performed strictly in accordance with the approved manufacturer details, anchorage schedules, substrate requirements, and all applicable code requirements.</li>
@@ -1130,7 +1267,7 @@ function render(){
         ${docItems}
         <li>Submitted project sketch / opening configuration, as applicable</li>
       </ol>
-      <p>These documents provide verification that the submitted ${esc(sysPlur)}, when installed in strict accordance with the applicable product approval documents and manufacturer requirements, comply with the required wind pressure criteria for this project.</p>
+      ${stmtP5}
       <p>Should you have any questions or require additional information, please do not hesitate to contact our office.</p>
       <div class="signature-block">
         <p>Sincerely,</p>
@@ -1159,18 +1296,19 @@ function render(){
   // 7b: Steps 5–7 + pressure table
   // -----------------------------
   const EC=EXPOSURE[d.exp];
-  const zeff=Math.max(d.h, EC.zmin);
+  const zeff=res.zEff;
   const tableRows = res.table.map(r=>{
     return `<tr>
       <td>${r.A}</td>
       <td>${pstr(r.gcp_pos)}</td>
       <td>${pstr(r.gcp_negZ4)}</td>
       <td>${pstr(r.gcp_negZ5)}</td>
-      <td>+${(r.p_pos*reportFactor).toFixed(2)}</td>
-      <td>${(r.p_negZ4*reportFactor).toFixed(2)}</td>
-      <td>${(r.p_negZ5*reportFactor).toFixed(2)}</td>
+      <td>+${(r.p_pos*reportFactor).toFixed(2)}${star(r.min_pos)}</td>
+      <td>${(r.p_negZ4*reportFactor).toFixed(2)}${star(r.min_negZ4)}</td>
+      <td>${(r.p_negZ5*reportFactor).toFixed(2)}${star(r.min_negZ5)}</td>
     </tr>`;
   }).join('');
+  const anyMinTable = res.table.some(r=>r.min_pos||r.min_negZ4||r.min_negZ5);
 
   // Conditional Step 7 — only when reporting in ASD
   const step7 = reportBasis==='ASD' ? `
@@ -1208,13 +1346,13 @@ function render(){
 
       <h3>2. Exposure Constants (ASCE 7-22 Table 26.11-1)</h3>
       <div class="calc-step">
-        Exposure ${d.exp}: α = ${EC.alpha}, z<sub>g</sub> = ${EC.zg} ft, z<sub>min</sub> = ${EC.zmin} ft
+        Exposure ${d.exp}: α = ${EC.alpha}, z<sub>g</sub> = ${EC.zg} ft
       </div>
 
-      <h3>3. Velocity Pressure Coefficient (ASCE 7-22 Eq. 26.10-1, Note 1)</h3>
+      <h3>3. Velocity Pressure Coefficient (ASCE 7-22 Table 26.10-1, Note 1)</h3>
       <div class="calc-step">
         <span class="label">K<sub>h</sub> = 2.41 × (z<sub>eff</sub> / z<sub>g</sub>)<sup>2/α</sup></span><br>
-        z<sub>eff</sub> = max(${d.h}, ${EC.zmin}) = ${zeff} ft<br>
+        z<sub>eff</sub> = max(${d.h}, ${KZ_MIN_Z}) = ${zeff} ft<br>
         K<sub>h</sub> = 2.41 × (${zeff} / ${EC.zg})<sup>2/${EC.alpha}</sup> = <strong>${res.Kh.toFixed(4)}</strong>
       </div>
 
@@ -1246,7 +1384,8 @@ function render(){
       <h3>6. Net Design Pressures (ASCE 7-22 Eq. 30.3-1)</h3>
       <div class="calc-step">
         <span class="label">p<sub>strength</sub> = q<sub>h</sub> × K<sub>d</sub> × (GC<sub>p</sub> − GC<sub>pi</sub>)</span><br>
-        Worst-case sign of GC<sub>pi</sub> selected per zone to maximize magnitude.
+        Worst-case sign of GC<sub>pi</sub> selected per zone to maximize magnitude.<br>
+        Net pressure not less than 16 psf in either direction (ASCE 7-22 Sec. 30.2.2), applied at strength level.
       </div>
 
       ${step7}
@@ -1263,6 +1402,7 @@ function render(){
         </tr></thead>
         <tbody>${tableRows}</tbody>
       </table>
+      ${anyMinTable ? minFoot : ''}
 
       ${F}
     </div>
@@ -1290,8 +1430,16 @@ function resetForm(){
     else if(el.id==='f_Ke')  el.value='1.0';
     else if(el.id==='f_Kd')  el.value='0.85';
     else if(el.id==='f_basis')   el.value='ASD';
+    else if(el.tagName==='SELECT'){
+      // v1.1: back to the option marked selected. v1.0 blanked every select; render() then threw
+      // and the previous letter stayed on screen.
+      const i=[...el.options].findIndex(o=>o.defaultSelected);
+      el.selectedIndex = i<0 ? 0 : i;
+    }
     else el.value='';
   });
+  products=defaultProducts();
+  renderProducts();
   img1Data=null; img2Data=null;
   document.getElementById('img1Preview').textContent='No image. Will show placeholder.';
   document.getElementById('img2Preview').textContent='No image. Will show placeholder.';

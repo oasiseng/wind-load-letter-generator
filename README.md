@@ -20,10 +20,11 @@ You fill in the project info on the left, the letter renders live on the right, 
 ### Out of scope for v1.0 (do NOT use this tool for these)
 
 - Multi-story buildings of any kind (residential or commercial)
-- Buildings with mean roof height above ~30 ft
+- Buildings with mean roof height above ~30 ft (above 60 ft the tool refuses to calculate: a different figure, Fig. 30.4-1, governs there)
 - Complex roof geometries (multi-level, monoslope, hip-and-valley with mansards, etc.)
 - Non-rectangular building plans
-- Open or partially enclosed buildings (warehouses, carports, open pavilions, etc.) — the calculation supports them mathematically, but the boilerplate language and zone treatment in this v1.0 letter is not appropriate for them
+- Open buildings (carports, open pavilions, etc.) — not calculated. The wall figure used here (Fig. 30.3-1) does not cover open buildings, and v1.1 no longer offers an "open" setting
+- Partially enclosed buildings (warehouses with large unprotected openings, etc.) — the pressures can be calculated (GCpi = ±0.55), but the boilerplate language in this letter is not written for them
 - Skylights, roof-mounted components, or any roof zone (1/2/3) calculations — this version only computes wall zones (4/5)
 - Sites with topographic effects (Kzt > 1.0) — hills, escarpments, ridges
 - Sites in special wind regions (mountainous terrain, gorges)
@@ -36,7 +37,8 @@ If your project falls outside the above scope, **do not use this tool**. Use a f
 
 ## What it does
 
-- Computes ASCE 7-22 Components & Cladding wind pressures for the project site
+- Computes ASCE 7-22 Components & Cladding wind pressures for the project site, including the 16 psf minimum net pressure of §30.2.2
+- Checks each listed product's rated design pressure against the required pressures. The approval statements print only when every listed product meets them; otherwise every page is marked **NOT VERIFIED** and the statements are withheld
 - Builds an 8-page letter template covering: cover letter and intro, site/aerial images and product info, wind design parameters and required design pressures, engineering approval summary and limitations, documentation list with PE sign-off block, an exhibit cover page, and a two-page detailed wind calculation walkthrough showing every step of the math
 - Adapts the descriptive language throughout the letter based on the system types in the project (windows, doors, storefronts, etc.)
 - Reports all pressures in either **ASD** or **LRFD** basis consistently, with automatic conversions for manufacturer DPs listed at a different basis
@@ -46,7 +48,19 @@ If your project falls outside the above scope, **do not use this tool**. Use a f
 
 ## Versioning
 
-**v1.0 (current).** Single-family detached residential, single-story, simple geometry. Wall zones 4 and 5 only. Enclosed buildings only. Flat terrain only. This is the version published in this repo.
+**v1.1 (current).** Same scope as v1.0. Changes:
+
+- **Fixed:** the velocity pressure coefficient in Exposure B below 30 ft. v1.0 held the height at 30 ft (Kh = 0.689); ASCE 7-22 Table 26.10-1 uses 15 ft in every exposure for components and cladding (Kh = 0.573 at 15 ft). The 0.70 footnote of that table applies to Chapter 28 only. v1.0 pressures were about 20% high for a 15 ft building in Exposure B
+- **Fixed:** the 16 psf minimum net pressure of §30.2.2 is now applied (at strength level, before the 0.6 ASD factor). v1.0 had no minimum
+- **Fixed:** the letter no longer states that a product meets the required pressures unless it does. Each product's rated DP is compared with the required pressures; if any product is short, or its DP cannot be read as `+pos/-neg psf`, the approval statements are replaced and every page is marked NOT VERIFIED
+- **Fixed:** mean roof height over 60 ft is refused. v1.0 kept using the low-rise wall figure above 60 ft, which understates Zone 5
+- **Fixed:** the roof slope must be entered. v1.0 read a blank as 0°, which takes the 10% wall reduction
+- **Fixed:** headline pressures are rounded up in magnitude to 0.1 psf. v1.0 rounded to the nearest whole psf, so 12.28 psf printed as 12 psf
+- **Changed:** the "Open" enclosure setting is removed and "Partially open" (GCpi = ±0.18) is added
+- **Changed:** the starting product has no design pressure (v1.0 started with a placeholder `+45/-55 psf`). A new letter is NOT VERIFIED until a rating is entered
+- **Fixed:** Reset restores the dropdowns and the product list. In v1.0 it blanked the dropdowns, the page then stopped with an error, and the previous letter stayed on screen
+
+**v1.0.** Single-family detached residential, single-story, simple geometry. Wall zones 4 and 5 only. Enclosed buildings only. Flat terrain only.
 
 **v2.0 (planned).** Will extend to multi-story residential and light commercial, complex roof geometries, roof zone pressures (zones 1/1'/2/2'/3), topographic factor handling, and a broader system-type library. No release date.
 
@@ -99,6 +113,8 @@ The **Pressure reporting basis** selector controls what basis every pressure in 
 
 For each product, you tell the tool which basis the manufacturer used (the "Listed DP basis" dropdown). If it matches the letter basis, the DP is shown as-is. If it differs, the tool converts and prints both values, bolding the one used for comparison.
 
+The tool then compares that value with the required pressures printed in the letter and writes **MEETS** or **DOES NOT MEET** on the product's design-pressure line. Enter the DP as two numbers, `+pos/-neg psf`; anything else is reported as **NOT CHECKED**. The comparison is numeric only: size limits, anchorage, and every other condition of the product approval remain the engineer's check.
+
 **Rule of thumb for FL residential:** set the letter to **ASD** and set each product's listed basis to **ASD**. That matches Florida Product Approval convention and what reviewers expect.
 
 ---
@@ -148,7 +164,8 @@ If you want a tool tailored to a specific scope, an extension to multi-story or 
 
 - **Single HTML file.** All HTML, CSS, and JavaScript are contained in `wind_letter_generator.html`. No build step, no dependencies, no internet required at runtime (only on initial load for Google Fonts, which degrades gracefully if blocked)
 - **Runs entirely in the browser.** No data leaves the device. Project info, manufacturer products, uploaded images — all stay local. Safe for use with confidential project data
-- **Calculation engine.** Implemented from scratch following ASCE 7-22 Chapter 30 Part 1. Reference check: V=160 mph, Exposure C, h=30 ft, θ=4.76°, A=50 sf → Zone 4: +52.92 / -57.84 psf, Zone 5: +52.92 / -66.52 psf (strength level)
+- **Calculation engine.** Implemented from scratch following ASCE 7-22 Chapter 30 Part 1. Reference check: V=160 mph, Exposure C, h=30 ft, θ=4.76°, A=50 sf → Zone 4: +52.92 / -57.84 psf, Zone 5: +52.92 / -66.52 psf (strength level). Second check: V=115 mph, Exposure B, h=15 ft, θ=5°, A=20 sf → Kh=0.5729, qh=19.40 psf, Zone 4: +17.02 / -18.50 psf, Zone 5: +17.02 / -22.16 psf (strength level); the same building at 90 mph is governed by the 16 psf minimum
+- **Tests.** `node test/wind-letter.test.js` runs the page's own script against hand-calculated values and checks the letter text. No dependencies
 - **Browser support.** Best on Chrome and Edge (Chromium-based). Firefox and Safari work but print rendering of the background swoosh decoration may be inconsistent
 
 ---
@@ -160,5 +177,6 @@ wind-letter-generator/
 ├── README.md                       this file
 ├── LICENSE                         MIT license text
 ├── CONTRIBUTING.md                 contribution policy (short version: no)
+├── test/wind-letter.test.js        regression tests (node, no dependencies)
 └── wind_letter_generator.html      the tool — just open in a browser
 ```
