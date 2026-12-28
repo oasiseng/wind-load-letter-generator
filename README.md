@@ -28,7 +28,7 @@ You fill in the project info on the left, the letter renders live on the right, 
 - Skylights, roof-mounted components, or any roof zone (1/2/3) calculations — this version only computes wall zones (4/5)
 - Sites with topographic effects (Kzt > 1.0) — hills, escarpments, ridges
 - Sites in special wind regions (mountainous terrain, gorges)
-- Any structure outside Florida or any jurisdiction not using FBC 2023 / ASCE 7-22
+- Any structure outside Florida or any jurisdiction not using FBC 2023 / ASCE 7-22. Florida permit applications submitted on or after December 31, 2026 fall under the 9th Edition: this letter cites the 8th
 - Anything requiring an engineering review more substantive than a fenestration product approval comparison
 
 If your project falls outside the above scope, **do not use this tool**. Use a full structural analysis package and have a licensed PE perform the engineering directly. See [Need a sealed letter?](#need-a-sealed-letter) below.
@@ -48,7 +48,16 @@ If your project falls outside the above scope, **do not use this tool**. Use a f
 
 ## Versioning
 
-**v1.1 (current).** Same scope as v1.0. Changes:
+**v1.2 (current).** Same scope and same required pressures as v1.1. Changes:
+
+- **Fixed:** the signs typed in a product rating are kept. v1.1 took the first number as positive and the second as negative, so `-25/+40` was checked and printed as +25/-40 and the approval statements could print for it
+- **Fixed:** digits of a product number are never read as a pressure. v1.1 read `SH700 40` as +700/-40
+- **Changed:** a rating is read only when the whole entry is one + value and one - value, in either order, or one ± value. `±50` now works; unsigned entries such as `45/55` or `45/-55` are NOT CHECKED
+- **Fixed:** the page 1 certification wording and the seal box are also replaced with draft wording until every listed product meets the required pressures
+- **Fixed:** converted ratings are printed to 0.01 psf, rounded down. 10.26 psf used to print as 10.3 beside a 10.3 psf requirement it did not meet
+- **Fixed:** a blank, zero, or negative Kzt, Ke, or Kd is refused. v1.1 replaced a blank or zero with 1, 1, or 0.85 without saying so
+
+**v1.1.** Same scope as v1.0. Changes:
 
 - **Fixed:** the velocity pressure coefficient in Exposure B below 30 ft. v1.0 held the height at 30 ft (Kh = 0.689); ASCE 7-22 Table 26.10-1 uses 15 ft in every exposure for components and cladding (Kh = 0.573 at 15 ft). The 0.70 footnote of that table applies to Chapter 28 only. v1.0 pressures were about 20% high for a 15 ft building in Exposure B
 - **Fixed:** the 16 psf minimum net pressure of §30.2.2 is now applied (at strength level, before the 0.6 ASD factor). v1.0 had no minimum
@@ -113,7 +122,7 @@ The **Pressure reporting basis** selector controls what basis every pressure in 
 
 For each product, you tell the tool which basis the manufacturer used (the "Listed DP basis" dropdown). If it matches the letter basis, the DP is shown as-is. If it differs, the tool converts and prints both values, bolding the one used for comparison.
 
-The tool then compares that value with the required pressures printed in the letter and writes **MEETS** or **DOES NOT MEET** on the product's design-pressure line. Enter the DP as two numbers, `+pos/-neg psf`; anything else is reported as **NOT CHECKED**. The comparison is numeric only: size limits, anchorage, and every other condition of the product approval remain the engineer's check.
+The tool then compares that value with the required pressures printed in the letter and writes **MEETS** or **DOES NOT MEET** on the product's design-pressure line. Enter the DP with its signs, as `+pos/-neg psf` (either order) or `±value psf`. "DP" in front is allowed with a space or colon after it (`DP +45/-55`); anything else, including unsigned numbers or an entry with a product number in it, is reported as **NOT CHECKED**. The comparison is numeric only: size limits, anchorage, and every other condition of the product approval remain the engineer's check.
 
 **Rule of thumb for FL residential:** set the letter to **ASD** and set each product's listed basis to **ASD**. That matches Florida Product Approval convention and what reviewers expect.
 
@@ -165,7 +174,7 @@ If you want a tool tailored to a specific scope, an extension to multi-story or 
 - **Single HTML file.** All HTML, CSS, and JavaScript are contained in `wind_letter_generator.html`. No build step, no dependencies, no internet required at runtime (only on initial load for Google Fonts, which degrades gracefully if blocked)
 - **Runs entirely in the browser.** No data leaves the device. Project info, manufacturer products, uploaded images — all stay local. Safe for use with confidential project data
 - **Calculation engine.** Implemented from scratch following ASCE 7-22 Chapter 30 Part 1. Reference check: V=160 mph, Exposure C, h=30 ft, θ=4.76°, A=50 sf → Zone 4: +52.92 / -57.84 psf, Zone 5: +52.92 / -66.52 psf (strength level). Second check: V=115 mph, Exposure B, h=15 ft, θ=5°, A=20 sf → Kh=0.5729, qh=19.40 psf, Zone 4: +17.02 / -18.50 psf, Zone 5: +17.02 / -22.16 psf (strength level); the same building at 90 mph is governed by the 16 psf minimum
-- **Tests.** `node test/wind-letter.test.js` runs the page's own script against hand-calculated values and checks the letter text. No dependencies
+- **Tests.** `node test/wind-letter.test.js` runs the page's own script against hand-calculated values and checks the letter text. `node --test` runs it together with `test/ratings.test.js`, which checks how product ratings are read. No dependencies. The rating logic is one block shared with the [window worksheet](https://github.com/oasiseng/fl-window-worksheet); change both together
 - **Browser support.** Best on Chrome and Edge (Chromium-based). Firefox and Safari work but print rendering of the background swoosh decoration may be inconsistent
 
 ---
@@ -178,5 +187,6 @@ wind-letter-generator/
 ├── LICENSE                         MIT license text
 ├── CONTRIBUTING.md                 contribution policy (short version: no)
 ├── test/wind-letter.test.js        regression tests (node, no dependencies)
+├── test/ratings.test.js            product rating tests (node --test, no dependencies)
 └── wind_letter_generator.html      the tool — just open in a browser
 ```

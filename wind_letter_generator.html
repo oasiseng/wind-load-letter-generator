@@ -476,7 +476,8 @@
 <!-- ============= FORM PANEL ============= -->
 <aside class="form-panel">
   <h1>Wind Load Letter Generator</h1>
-  <p class="subtitle">ASCE 7-22 · Components &amp; Cladding · v1.1</p>
+  <p class="subtitle">ASCE 7-22 · Components &amp; Cladding · v1.2</p>
+  <p class="subtitle">Based on the 2023 Florida Building Code, 8th Edition. Permit applications submitted on or after December 31, 2026 fall under the 9th Edition: confirm the cutoff with the building department.</p>
 
   <div class="live-result" id="liveResult">
     Fill in V, h, exposure, area &amp; theta to see live pressures.
@@ -706,6 +707,12 @@
 //     The starting product has no rating, so a new letter is NOT VERIFIED until one is entered.
 //  7. Reset restores the selects and the product list (v1.0 blanked the selects, render()
 //     threw, and the previous letter stayed on screen).
+//
+// v1.2: a rating is read only when the whole entry is one + and one - value, in either order, or one
+//  ± value (shared block below). v1.1 took any two numbers by position, so "-25/+40" was checked as
+//  +25/-40 and "SH700 40" as +700/-40, and the approval statements could print for them.
+//  Converted ratings are printed rounded down. The page 1 statement and the seal box also depend on
+//  the product check. Kzt, Ke and Kd must be entered and positive.
 // ===================================================================
 const EXPOSURE={
   B:{alpha:7.5, zg:3280},
@@ -875,59 +882,86 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 // FL Product Approvals commonly list DP in ASD (allowable). Conversion
 // factor per ASCE 7 §2.4 / FBC: ASD = 0.6 × LRFD  (i.e. LRFD = ASD / 0.6)
 // ===================================================================
-const ASD_LRFD_FACTOR = 0.6;
+// >>> SHARED RATING LOGIC (keep identical) >>>
+// This block is byte-identical in residential_window_worksheet.html (fl-window-worksheet) and
+// wind_letter_generator.html (wind-load-letter-generator). Change both together: the tests in
+// each repository check its hash.
+const ASD_LRFD_FACTOR = 0.6;   // ASD = 0.6 × strength (LRFD)
+const RATING_HELP = 'Enter one + value and one - value, such as +45/-55, or one ± value, such as ±50, with no product numbers or other text.';
 
-// Pull the first two signed numbers out of any DP string. Accepts formats like:
-//   "+90/-90 psf", "+90 / -90", "90/-90 psf", "+90, -90", "DP +90/-90 psf"
-function parseDp(s){
-  if(!s) return null;
-  const nums = String(s).match(/[+-]?\d+(?:\.\d+)?/g);
-  if(!nums || nums.length<2) return null;
-  const pos = parseFloat(nums[0]);
-  const neg = parseFloat(nums[1]);
-  if(isNaN(pos)||isNaN(neg)) return null;
-  // Normalise signs: first number positive, second negative
-  return { pos: Math.abs(pos), neg: -Math.abs(neg) };
+// Reads a design pressure rating. The WHOLE entry must be one + value and one - value in either
+// order, or one ± (or +/-) value; "DP" in front and "psf" after are allowed. Anything else is null.
+// The sign typed decides the direction; the position never does.
+function parseRating(s){
+  const t = String(s==null ? '' : s).trim().replace(/[\u2010-\u2013\u2212]/g, '-');   // typographic minus signs
+  const one = t.match(/^(?:dp[:\s]\s*)?(?:±|\+\s*\/\s*-)\s*(\d{1,3}(?:\.\d+)?)\s*(?:psf)?$/i);
+  if(one) return ratingPair(one[1], one[1]);
+  const two = t.match(/^(?:dp[:\s]\s*)?([+-])\s*(\d{1,3}(?:\.\d+)?)\s*(?:psf)?(?:\s*[\/,;]\s*([+-])\s*|\s+([+-]))(\d{1,3}(?:\.\d+)?)\s*(?:psf)?$/i);
+  if(!two) return null;
+  const firstSign = two[1], secondSign = two[3] || two[4];
+  if(firstSign === secondSign) return null;
+  return firstSign === '+' ? ratingPair(two[2], two[5]) : ratingPair(two[5], two[2]);
 }
+function ratingPair(pos, neg){
+  const p = parseFloat(pos), n = parseFloat(neg);
+  return (p > 0 && n > 0) ? {pos:p, neg:-n} : null;
+}
+function convertRating(r, from, to){
+  if(!['ASD','LRFD'].includes(from) || !['ASD','LRFD'].includes(to)) return null;
+  if(from === to) return {pos:r.pos, neg:r.neg};
+  return to === 'ASD'
+    ? {pos:r.pos*ASD_LRFD_FACTOR, neg:r.neg*ASD_LRFD_FACTOR}
+    : {pos:r.pos/ASD_LRFD_FACTOR, neg:r.neg/ASD_LRFD_FACTOR};
+}
+// One product against one requirement. reqPos > 0 and reqNeg < 0, on reportBasis.
+function checkRating(raw, listedBasis, reportBasis, reqPos, reqNeg){
+  const listed = parseRating(raw);
+  if(!listed) return {status:'NEEDS REVIEW', reason:RATING_HELP, listed:null, rated:null};
+  const rated = convertRating(listed, listedBasis, reportBasis);
+  if(!rated) return {status:'NEEDS REVIEW', reason:'The rating basis is not ASD or LRFD.', listed, rated:null};
+  if(!(Number.isFinite(reqPos) && Number.isFinite(reqNeg) && reqPos > 0 && reqNeg < 0)){
+    return {status:'NEEDS REVIEW', reason:'The required pressures are not valid.', listed, rated};
+  }
+  // 1e-9 psf absorbs binary rounding when the rating equals the requirement
+  const meets = rated.pos + 1e-9 >= reqPos && Math.abs(rated.neg) + 1e-9 >= Math.abs(reqNeg);
+  return {status: meets ? 'PASS' : 'FAIL', reason:'', listed, rated};
+}
+// PASS only when there is at least one row and every row is PASS.
+function overallStatus(statuses){
+  if(statuses.some(s=>s === 'FAIL')) return 'FAIL';
+  return statuses.length > 0 && statuses.every(s=>s === 'PASS') ? 'PASS' : 'NEEDS REVIEW';
+}
+// Prints "+a / -b". Ratings round down and requirements round up, so neither ever looks better than it is.
+function fmtPair(pos, neg, places, roundUp){
+  const k = Math.pow(10, places);
+  const f = x=>((roundUp ? Math.ceil(Math.abs(x)*k - 1e-6) : Math.floor(Math.abs(x)*k + 1e-6))/k).toFixed(places).replace(/(\.\d+?)0+$/, '$1');
+  return `+${f(pos)} / -${f(neg)}`;
+}
+// <<< SHARED RATING LOGIC <<<
 function fmtDp(pos, neg){
   const p = pos>=0?`+${pos.toFixed(1)}`:pos.toFixed(1);
   const n = neg>=0?`+${neg.toFixed(1)}`:neg.toFixed(1);
   return `${p} / ${n} psf`;
 }
-// Returns { listed:{pos,neg,basis}, asd:{pos,neg}, lrfd:{pos,neg} } or null
-function dpEquivalents(dpStr, basis){
-  const parsed = parseDp(dpStr);
-  if(!parsed) return null;
-  let asd, lrfd;
-  if(basis==='LRFD'){
-    lrfd = parsed;
-    asd  = { pos: parsed.pos*ASD_LRFD_FACTOR, neg: parsed.neg*ASD_LRFD_FACTOR };
-  } else { // ASD (default)
-    asd  = parsed;
-    lrfd = { pos: parsed.pos/ASD_LRFD_FACTOR, neg: parsed.neg/ASD_LRFD_FACTOR };
-  }
-  return { listed:{...parsed, basis}, asd, lrfd };
-}
+// Ratings are printed to 0.01 psf, rounded down, so a converted value never looks better than it is
+function fmtRating(r){ return fmtPair(r.pos, r.neg, 2, false) + ' psf'; }
 
 // ===================================================================
 // Product check (v1.1): rated DP against the required pressures, on the letter's
 // reporting basis. reqPos / reqNeg are the pressures as printed in the letter.
-// A DP is checked only when the field holds exactly two numbers (+pos / -neg);
-// anything else is reported as NOT CHECKED, never as a pass.
+// A DP is checked only when parseRating can read the whole entry; anything else is reported as
+// NOT CHECKED, never as a pass.
 // ===================================================================
 function checkProduct(p, reportBasis, reqPos, reqNeg){
-  const nums = String(p.dp||'').match(/[+-]?\d+(?:\.\d+)?/g);
-  const eq = (nums && nums.length===2) ? dpEquivalents(p.dp, p.loadBasis||'ASD') : null;
-  if(!eq) return {status:'unread'};
-  const rated = (reportBasis==='ASD') ? eq.asd : eq.lrfd;
-  const meets = rated.pos + 1e-9 >= Math.abs(reqPos) && Math.abs(rated.neg) + 1e-9 >= Math.abs(reqNeg);
-  return {status: meets ? 'meets' : 'fails', rated};
+  const c = checkRating(p.dp, p.loadBasis||'ASD', reportBasis, reqPos, reqNeg);
+  return {status: {PASS:'meets', FAIL:'fails'}[c.status] || 'unread', result:c.status, listed:c.listed, rated:c.rated};
 }
 
 // Returns a message when the inputs are outside what this tool calculates, else ''.
 function inputProblem(d){
   if(!d.V||!d.h||!d.A) return 'Fill V, h, and effective wind area to render the letter.';
   if(d.V<0||d.h<0||d.A<0) return 'V, h, and effective wind area must be positive.';
+  if(!(d.Kzt>0&&d.Ke>0&&d.Kd>0)) return 'Enter Kzt, Ke, and Kd as positive numbers. A blank or zero is not replaced with a default.';
   if(!Number.isFinite(d.theta)||d.theta<0||d.theta>90) return 'Enter the roof slope θ, 0 to 90 degrees. It decides whether the 10% wall reduction of Fig. 30.3-1 applies, so it cannot be left blank.';
   if(d.h>MAX_H_PART1) return 'Mean roof height over 60 ft is outside this tool, which uses ASCE 7-22 Chapter 30 Part 1 (Fig. 30.3-1) only. Buildings over 60 ft use Chapter 30 Part 2 (Sec. 30.4, Fig. 30.4-1).';
   if(!EXPOSURE[d.exp]) return 'Select an exposure category.';
@@ -972,9 +1006,9 @@ function readForm(){
     h: parseFloat(v('f_h'))||0,
     theta: v('f_theta').trim()==='' ? NaN : parseFloat(v('f_theta')),
     A: parseFloat(v('f_A'))||0,
-    Kzt: parseFloat(v('f_Kzt'))||1,
-    Ke: parseFloat(v('f_Ke'))||1,
-    Kd: parseFloat(v('f_Kd'))||0.85,
+    Kzt: parseFloat(v('f_Kzt')),
+    Ke: parseFloat(v('f_Ke')),
+    Kd: parseFloat(v('f_Kd')),
     encl: v('f_encl'),
     zone: v('f_zone'),
     basis: v('f_basis') || 'ASD',
@@ -1084,7 +1118,7 @@ function render(){
 
   // Product check: the approval statements below print only when every listed product meets
   const checks=products.map(pr=>checkProduct(pr, reportBasis, dpPos, dpNeg));
-  const verified = checks.length>0 && checks.every(c=>c.status==='meets');
+  const verified = overallStatus(checks.map(c=>c.result))==='PASS';
   const notVerifiedReason = checks.length===0
     ? 'No product is listed.'
     : checks.some(c=>c.status==='fails')
@@ -1102,6 +1136,14 @@ function render(){
   const sysPlur = `${sysNoun} systems`;
   const sysAsm  = `${sysNoun} assemblies`;
 
+  // The page 1 statements also depend on the product check
+  const introP1 = verified
+    ? `<p class="indent">This letter certifies that the proposed installation of the ${esc(sysSing)} for the above-referenced project has been evaluated based on a site-specific wind engineering assessment and the submitted Florida Product Approval documentation.</p>`
+    : `<div class="not-verified"><strong>DRAFT, NOT A CERTIFICATION.</strong> ${esc(notVerifiedReason)} This draft covers the proposed installation of the ${esc(sysSing)} for the above-referenced project.</div>`;
+  const purposeP1 = verified
+    ? `Site-specific parameters were considered to verify that the submitted ${esc(sysAsm)} meet or exceed the required design wind pressures for the project location.`
+    : `Site-specific parameters were considered to determine the required design wind pressures for the project location.`;
+
   // -----------------------------
   // PAGE 1: Header + intro + site photo
   // -----------------------------
@@ -1115,9 +1157,9 @@ function render(){
       <p><strong>RE: ${esc(d.subject)}</strong><br>
       <strong>${esc(d.site)}</strong></p>
       <p>To whom it may concern,</p>
-      <p class="indent">This letter certifies that the proposed installation of the ${esc(sysSing)} for the above-referenced project has been evaluated based on a site-specific wind engineering assessment and the submitted Florida Product Approval documentation.</p>
+      ${introP1}
       <p class="indent">${esc(d.desc)}</p>
-      <p class="indent">The analysis was performed in accordance with the applicable provisions of the Florida Building Code (FBC) 2023 — 8th Edition and ASCE 7-22 wind load requirements. Site-specific parameters were considered to verify that the submitted ${esc(sysAsm)} meet or exceed the required design wind pressures for the project location.</p>
+      <p class="indent">The analysis was performed in accordance with the applicable provisions of the Florida Building Code (FBC) 2023 — 8th Edition and ASCE 7-22 wind load requirements. ${purposeP1}</p>
       ${img1Data
         ? `<div class="img-frame"><img src="${img1Data}" alt="site"><div class="caption">${esc(d.cap1 || DEFAULT_CAPTION_1)}</div></div>`
         : `<div class="img-frame placeholder">Site / storefront photo (upload in form, or paste manually after print)</div>`}
@@ -1133,24 +1175,20 @@ function render(){
     const chk = checks[i];
     const checkText = chk.status==='meets' ? `<strong>MEETS</strong> required ${reqStr}`
       : chk.status==='fails' ? `<strong class="bad">DOES NOT MEET</strong> required ${reqStr}`
-      : `<strong class="bad">NOT CHECKED</strong> against required ${reqStr}: enter the design pressure as "+pos/-neg psf"`;
-    const eq = chk.status==='unread' ? null : dpEquivalents(p.dp, mfrBasis);   // an unreadable DP is shown as typed, never as numbers
+      : `<strong class="bad">NOT CHECKED</strong> against required ${reqStr}: enter the design pressure as "+pos/-neg psf" or "±value psf"`;
     let dpLines;
-    if(!eq){
-      // Couldn't parse a numeric DP — fall back to showing the raw string the user typed
-      dpLines = `- Approved Design Pressure: ${esc(p.dp)}`;
+    if(chk.status==='unread'){
+      // The rating could not be read: show the text as typed, never as numbers
+      dpLines = `- Approved Design Pressure (as entered, not verified): ${esc(p.dp)}`;
     } else if(mfrBasis === reportBasis){
       // Manufacturer's listed basis matches the letter's reporting basis — no conversion needed
-      const v = (mfrBasis==='ASD') ? eq.asd : eq.lrfd;
-      dpLines = `- Approved Design Pressure (${mfrBasis}): ${fmtDp(v.pos, v.neg)}`;
+      dpLines = `- Approved Design Pressure (${mfrBasis}): ${fmtRating(chk.listed)}`;
     } else {
       // Bases differ — show both, with the report-basis value flagged as the comparison value
-      const listedVals = (mfrBasis==='ASD') ? eq.asd : eq.lrfd;
-      const convVals   = (reportBasis==='ASD') ? eq.asd : eq.lrfd;
-      const factor     = (reportBasis==='ASD') ? '× 0.6' : '÷ 0.6';
+      const factor = (reportBasis==='ASD') ? '× 0.6' : '÷ 0.6';
       dpLines =
-        `- Approved Design Pressure (${mfrBasis}, as listed): ${fmtDp(listedVals.pos, listedVals.neg)}<br>`+
-        `- ${reportBasis} equivalent (${factor}): <strong>${fmtDp(convVals.pos, convVals.neg)}</strong>`;
+        `- Approved Design Pressure (${mfrBasis}, as listed): ${fmtRating(chk.listed)}<br>`+
+        `- ${reportBasis} equivalent (${factor}): <strong>${fmtRating(chk.rated)}</strong>`;
     }
     return `
     <p><strong>${esc(p.system||'System')}:</strong><br>
@@ -1271,7 +1309,7 @@ function render(){
       <p>Should you have any questions or require additional information, please do not hesitate to contact our office.</p>
       <div class="signature-block">
         <p>Sincerely,</p>
-        <div class="stamp-placeholder">PE Stamp &amp; Signature<br>(apply manually)</div>
+        <div class="stamp-placeholder">${verified ? 'PE Stamp &amp; Signature<br>(apply manually)' : 'DRAFT<br>Not ready for a seal'}</div>
         <p style="margin-top:0.5rem;">${esc(d.engName)}<br>FL License No. ${esc(d.engLic)}<br>${dateStr}</p>
       </div>
       ${F}
